@@ -1,0 +1,8 @@
+[package]
+name = "sd_card_dump_rs"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chrono = "*"
+mpmc = "0.1.6"
