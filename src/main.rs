@@ -1,23 +1,22 @@
-extern crate chrono;
 use std::{
-    arch::x86_64::_MM_PERM_CBAD,
     collections::HashMap,
     fs::{self, read_dir},
+    io::{self, Write},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    thread::{self, Thread},
+    process::exit,
+    sync::{
+        Arc, Mutex, mpsc,
+        mpsc::{Receiver, Sender},
+    },
+    thread,
+    thread::available_parallelism,
+    time::SystemTime,
 };
 
-use chrono::{DateTime, Local, Utc};
-use std::cell::RefCell;
-use std::collections::HashSet;
-use std::string;
-use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::mpsc;
-use std::sync::mpsc::{Receiver, Sender};
-use std::thread::available_parallelism;
-use std::time::SystemTime;
+use chrono::{DateTime, Utc};
+use config_file::FromConfigFile;
+use serde::Deserialize;
 
 #[derive(Debug)]
 pub struct DateInfo {
@@ -40,9 +39,8 @@ fn main() {
 
     let files = read_files(path).expect("Error reading files in directory");
 
-    print!("{} Files\n", files.iter().len());
-
     let mut data_bytes = 0;
+
     let mut dates_map: HashMap<String, DateInfo> = HashMap::new();
 
     for file in files.clone() {
@@ -68,10 +66,7 @@ fn main() {
             dates_map.insert(date_string, new_date_data);
         }
         data_bytes += meta.size();
-        // print!("{:?}\n", dates_map);
     }
-    // print!("{:?}\n", dates);
-    // print!("{} bytes\n", data_bytes);
     print!(
         "About to copy {} files ({}) into the following folders:\n",
         files.len(),
@@ -92,14 +87,23 @@ fn main() {
             },
         );
     }
-
+    // check if the user wants to fo this
+    print!("Continue? (y):");
+    io::stdout().flush().expect("Failed to flush output");
+    let mut input = String::new();
+    io::stdin()
+        .read_line(&mut input)
+        .expect("Failed to read line");
+    if input.len() < 1 || input.to_ascii_lowercase().chars().nth(0).expect("msg") != 'y' {
+        exit(0);
+    }
     // make all the operations we're going to do, as well as make the folders
     let mut operations = vec![];
     for date_data in dates_map.values() {
         fs::create_dir_all(&date_data.out_path).expect("Failed to create output folder");
         println!("Created {:?}", date_data.out_path.to_str().expect("Fail"));
         for file_path in &date_data.file_paths {
-            let file_name = file_path.as_path().file_name().expect("fail");
+            let file_name = file_path.as_path().file_name().expect("Fail");
             operations.push(Operation {
                 index: operations.len() as i32,
                 in_path: PathBuf::from(file_path),
@@ -111,7 +115,7 @@ fn main() {
             });
         }
     }
-    println!("Created {} operations", operations.len());
+
     let num_threads = available_parallelism().unwrap().get();
     let mut num_copied = 0;
     println!("Dispatching across {} threads", num_threads);
@@ -134,15 +138,10 @@ fn main() {
                     let msg = get_lock.unwrap().recv();
                     if msg.is_ok() {
                         let op = msg.unwrap();
-                        // println!(
-                        //     "thread {} got job {} to copy {:?} to {:?}",
-                        //     i,
-                        //     op.index,
-                        //     op.in_path.to_str(),
-                        //     op.out_path.to_str()
-                        // );
-                        fs::copy(op.in_path, op.out_path).expect("Failed to copy");
-                        thread_tx_stat.send(i as i32).expect("Fail");
+                        fs::copy(op.in_path, op.out_path).expect("Failed to copy in worker thread");
+                        thread_tx_stat
+                            .send(op.index as i32)
+                            .expect("Failed to send worker status update");
                     } else {
                         break;
                     }
@@ -151,23 +150,25 @@ fn main() {
                 }
             }
         }));
-        // println!("Created thread {}", i);
     }
 
     drop(tx_stat);
 
     for op in operations {
-        tx_op.send(op).expect("fail");
+        tx_op.send(op).expect("failed to dispatch operation");
     }
     drop(tx_op);
 
-    for hit in rx_stat {
+    for _status in rx_stat {
         num_copied += 1;
+        for i in 1..10 {
+            if num_copied == (files.len() as f32 * (0.1 * i as f32)) as i32 {
+                println!("{}0%", i);
+            }
+        }
     }
+    println!("100%");
     println!("Copied {} files", num_copied);
-    // for handle in handles {
-    //     handle.join().expect("Failed to wait for worker to finish")
-    // }
 }
 
 fn sizeof_fmt(num: u64) -> String {
@@ -177,26 +178,15 @@ fn sizeof_fmt(num: u64) -> String {
     format!("{0:.2} {1}", dec, suffixes[magnitude as usize])
 }
 
-/*
- * def sizeof_fmt(num, suffix='B'):
- *   magnitude = int(math.floor(math.log(num, 1024)))
- *   val = num / math.pow(1024, magnitude)
- *   if magnitude > 7:
- *       return '{:.1f}{}{}'.format(val, 'Yi', suffix)
- *   return '{:3.1f}{}{}'.format(val, ['', 'Ki', 'Mi', 'Gi', 'Ti', 'Pi', 'Ei', 'Zi'][magnitude], suffix)
- */
-
 fn read_files(path: impl AsRef<Path>) -> std::io::Result<Vec<PathBuf>> {
     let mut buf = vec![];
     let entries = read_dir(path)?;
 
     for entry in entries {
         let entry = entry?;
-        // print!("{:?}\n", entry.file_name());
         let meta = entry.metadata()?;
         if meta.is_file() {
             buf.push(entry.path());
-            // print!("{:?}\n", entry.file_name());
         }
     }
     Ok(buf)
