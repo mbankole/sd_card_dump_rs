@@ -1,0 +1,3 @@
+search_path = "/run/media"
+source_folder_list = "100CANON"
+destination_path = "/home/mbankole/test_folder"

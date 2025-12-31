@@ -40,22 +40,41 @@ struct Config {
 }
 
 fn main() {
-    let config = Config::from_config_file("./test_config.toml").unwrap();
+    let config = Config::from_config_file("./config.toml").unwrap();
 
     let source_folder_names = config.source_folder_list.split(",").collect::<Vec<&str>>();
 
-    println!("{:?}", source_folder_names);
+    let source_folders = search_folders(config.search_path, &source_folder_names)
+        .expect("Error searching for input folders");
 
-    // let mut sources = vec![];
+    if source_folders.len() == 0 {
+        println!("No source folder candidates found");
+        exit(0);
+    }
 
-    let source_folders = search_folders(config.search_path, &source_folder_names);
+    println!("Found the following source candidates:");
 
-    println!("{:?}", source_folders);
+    for i in 0..source_folders.len() {
+        println!("[{:?}] {:?}", i, source_folders[i]);
+    }
 
-    exit(0);
-    let path = "/run/media/mbankole/EOS_DIGITAL/DCIM/100CANON";
+    print!("Select a source folder (default 0): ");
 
-    let out_path = "/home/mbankole/test_folder";
+    io::stdout().flush().expect("Failed to flush output");
+    let mut input = String::new();
+    io::stdin()
+        .read_line(&mut input)
+        .expect("Failed to read line");
+
+    let trimmed_input = input.trim();
+    let mut selection: usize = 0;
+    if input.len() > 0 {
+        selection = trimmed_input.parse::<usize>().unwrap();
+    }
+
+    let path = source_folders[selection].clone();
+
+    let out_path = config.destination_path;
 
     let files = read_files(path).expect("Error reading files in directory");
 
@@ -77,7 +96,11 @@ fn main() {
             date_data.filecount += 1;
             date_data.file_paths.push(file);
         } else {
-            let new_folder_path = String::from(format!("{}/{}", out_path, date_string));
+            let new_folder_path = String::from(format!(
+                "{}/{}",
+                out_path.to_str().expect("msg"),
+                date_string
+            ));
             let new_date_data = DateInfo {
                 filecount: 1,
                 file_paths: Vec::from([file]),
@@ -121,7 +144,7 @@ fn main() {
     let mut operations = vec![];
     for date_data in dates_map.values() {
         fs::create_dir_all(&date_data.out_path).expect("Failed to create output folder");
-        println!("Created {:?}", date_data.out_path.to_str().expect("Fail"));
+        println!("Created {}", date_data.out_path.to_str().expect("Fail"));
         for file_path in &date_data.file_paths {
             let file_name = file_path.as_path().file_name().expect("Fail");
             operations.push(Operation {
