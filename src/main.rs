@@ -32,7 +32,27 @@ pub struct Operation {
     out_path: PathBuf,
 }
 
+#[derive(Debug, Deserialize)]
+struct Config {
+    search_path: PathBuf,
+    destination_path: PathBuf,
+    source_folder_list: String,
+}
+
 fn main() {
+    let config = Config::from_config_file("./test_config.toml").unwrap();
+
+    let source_folder_names = config.source_folder_list.split(",").collect::<Vec<&str>>();
+
+    println!("{:?}", source_folder_names);
+
+    // let mut sources = vec![];
+
+    let source_folders = search_folders(config.search_path, &source_folder_names);
+
+    println!("{:?}", source_folders);
+
+    exit(0);
     let path = "/run/media/mbankole/EOS_DIGITAL/DCIM/100CANON";
 
     let out_path = "/home/mbankole/test_folder";
@@ -127,7 +147,7 @@ fn main() {
 
     let mut handles = vec![];
 
-    for i in 0..num_threads {
+    for _i in 0..num_threads {
         let thread_tx_stat = tx_stat.clone();
         let thread_rx_op = Arc::clone(&rx_op_mut);
 
@@ -159,22 +179,26 @@ fn main() {
     }
     drop(tx_op);
 
+    print!("Copying...0%");
+    io::stdout().flush().expect("Failed to flush output");
+
     for _status in rx_stat {
         num_copied += 1;
         for i in 1..10 {
             if num_copied == (files.len() as f32 * (0.1 * i as f32)) as i32 {
-                println!("{}0%", i);
+                print!("\rCopying...{}0%", i);
+                io::stdout().flush().expect("Failed to flush output");
             }
         }
     }
-    println!("100%");
+    println!("\rCopying...100%");
     println!("Copied {} files", num_copied);
 }
 
 fn sizeof_fmt(num: u64) -> String {
     let magnitude = num.ilog(1024) as i32;
     let dec = num as f64 / 1024.0f64.powi(magnitude);
-    let suffixes = ["", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB"];
+    let suffixes = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB"];
     format!("{0:.2} {1}", dec, suffixes[magnitude as usize])
 }
 
@@ -187,6 +211,32 @@ fn read_files(path: impl AsRef<Path>) -> std::io::Result<Vec<PathBuf>> {
         let meta = entry.metadata()?;
         if meta.is_file() {
             buf.push(entry.path());
+        }
+    }
+    Ok(buf)
+}
+
+fn search_folders(path: impl AsRef<Path>, names: &Vec<&str>) -> std::io::Result<Vec<PathBuf>> {
+    let mut buf = vec![];
+    let entries = read_dir(path)?;
+    for entry in entries {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        if meta.is_dir() {
+            let dir_name = entry.file_name();
+            for option in names {
+                if dir_name.eq_ignore_ascii_case(option) {
+                    buf.push(entry.path());
+                }
+            }
+
+            // only recurse if we have made it here without any matches
+            if buf.len() == 0 {
+                let deeper = search_folders(entry.path(), names).expect("msg");
+                for path in deeper {
+                    buf.push(path);
+                }
+            }
         }
     }
     Ok(buf)
